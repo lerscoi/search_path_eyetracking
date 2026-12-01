@@ -3,7 +3,8 @@ Experiment script for eye tracking experiment.
 
 Presents images one by one (5 s) with fixation crosses in between
 (3 s, left or right). Participant ID first, then instructions.
-Logs trial order and image type (color or grayscale).
+Logs trial order, image type, on-screen image position, and the
+on-screen pixel position of the hidden marker (from targets.csv).
 """
 import random
 import tkinter as tk
@@ -19,11 +20,13 @@ SCREEN_HEIGHT = root.winfo_screenheight()
 
 IMG_MS = 5000             # image duration
 FIX_MS = 3000             # fixation duration
+SCALE = 1.5
 BG_COLOR = "#808080"
 FIX_COLOR = "#4d4d4d"
-CENTER_MARGIN = 40
-OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}.csv"
-STIM_FOLDERS = {"color": "color", "gray": "grayscale"}
+OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}_{condition}.csv"
+STIM_FOLDERS = {"color": "color", "gray": "gray"}
+TARGETS_FILE = "targets.csv"
+TARGETS = pd.read_csv(TARGETS_FILE).set_index("Theme")
 
 def show_text(canvas, lines, size=18, spacing=60):
     """Display instruction text centrally."""
@@ -70,7 +73,9 @@ def run_trials(canvas, participant):
     """Alternate fixation and image screens until all images are shown."""
     condition = random.choice(("color", "gray"))
     order = make_order(condition)
-    state = {"i": 0, "participant": participant, "condition": condition}
+    state = {"i": 0, "participant": participant, "condition": condition,
+             "out_file": OUTPUT_FILE_TEMPLATE.format(participant=participant,
+                                                     condition=condition)}
     log = []
     show_fixation(canvas, lambda: show_image(canvas, order, state, log))
 
@@ -84,30 +89,36 @@ def show_fixation(canvas, next_fn):
     canvas.create_line(cx, cy - 20, cx, cy + 20, fill=FIX_COLOR, width=3)
     root.after(FIX_MS, next_fn)
 
+def save_log(log, state):
+    """Rewrite the trial log to CSV after every trial."""
+    pd.DataFrame(log).to_csv(state["out_file"], index=False)
+
 def show_image(canvas, order, state, log):
     """Show one centered image for IMG_MS."""
     global photo
     canvas.delete("all")
     if state["i"] >= len(order):
-        save_log(log, state)
         show_done(canvas)
         return
     path, _ = order[state["i"]]
+    theme = path.stem
     photo = ImageTk.PhotoImage(Image.open(path).convert("RGB"))
     item = canvas.create_image(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, anchor="center", image=photo)
     x, y = canvas.coords(item)
     w, h = photo.width(), photo.height()
-    log.append({"order": state["i"] + 1, "theme": path.stem,
-                "img_x_px": x - w / 2, "img_y_px": y - h / 2,
-                "disp_w": w, "disp_h": h})
+    img_x, img_y = x - w / 2, y - h / 2
+    row = TARGETS.loc[theme]
+    log.append({"order": state["i"] + 1, "theme": theme,
+                "img_x_px": img_x, "img_y_px": img_y,
+                "disp_w": w, "disp_h": h,
+                "marker_x_img": row["x"], "marker_y_img": row["y"],
+                "marker_cx_img": row["cx"], "marker_cy_img": row["cy"],
+                "marker_letter": row["letter"], "marker_rot": row["rot"],
+                "marker_x_scr": img_x + row["x"], "marker_y_scr": img_y + row["y"],
+                "marker_cx_scr": img_x + row["cx"], "marker_cy_scr": img_y + row["cy"]})
     state["i"] += 1
+    save_log(log, state)
     root.after(IMG_MS, lambda: show_fixation(canvas, lambda: show_image(canvas, order, state, log)))
-
-def save_log(log, state):
-    """Write the trial log to a CSV named by participant and condition."""
-    pd.DataFrame(log).to_csv(
-        OUTPUT_FILE_TEMPLATE.format(participant=state["participant"],
-                                    condition=state["condition"]), index=False)
 
 def show_done(canvas):
     """Thank-you screen, then close."""
