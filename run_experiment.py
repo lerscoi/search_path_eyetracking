@@ -6,7 +6,7 @@ Presents images one by one (5 s) with fixation crosses in between
 Logs trial order, image type, on-screen image position, and the
 on-screen pixel position of the hidden marker (from targets.csv).
 """
-import random
+import random, time
 import tkinter as tk
 from pathlib import Path
 import pandas as pd
@@ -77,6 +77,7 @@ def run_trials(canvas, participant):
              "out_file": OUTPUT_FILE_TEMPLATE.format(participant=participant,
                                                      condition=condition)}
     log = []
+    state["order"] = order
     show_fixation(canvas, lambda: show_image(canvas, order, state, log))
 
 def show_fixation(canvas, next_fn):
@@ -94,13 +95,13 @@ def save_log(log, state):
     pd.DataFrame(log).to_csv(state["out_file"], index=False)
 
 def show_image(canvas, order, state, log):
-    """Show one centered image for IMG_MS."""
+    """Show one centered image for IMG_MS, then ask which marker was seen."""
     global photo
     canvas.delete("all")
     if state["i"] >= len(order):
         show_done(canvas)
         return
-    path, _ = order[state["i"]]
+    path, condition = order[state["i"]]
     theme = path.stem
     photo = ImageTk.PhotoImage(Image.open(path).convert("RGB"))
     item = canvas.create_image(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, anchor="center", image=photo)
@@ -108,17 +109,53 @@ def show_image(canvas, order, state, log):
     w, h = photo.width(), photo.height()
     img_x, img_y = x - w / 2, y - h / 2
     row = TARGETS.loc[theme]
-    log.append({"order": state["i"] + 1, "theme": theme,
-                "img_x_px": img_x, "img_y_px": img_y,
-                "disp_w": w, "disp_h": h,
-                "marker_x_img": row["x"], "marker_y_img": row["y"],
-                "marker_cx_img": row["cx"], "marker_cy_img": row["cy"],
-                "marker_letter": row["letter"], "marker_rot": row["rot"],
-                "marker_x_scr": img_x + row["x"], "marker_y_scr": img_y + row["y"],
-                "marker_cx_scr": img_x + row["cx"], "marker_cy_scr": img_y + row["cy"]})
+    entry = {"order": state["i"] + 1, "theme": theme, "version": condition,
+             "img_x_px": img_x, "img_y_px": img_y,
+             "disp_w": w, "disp_h": h,
+             "marker_x_img": row["x"], "marker_y_img": row["y"],
+             "marker_cx_img": row["cx"], "marker_cy_img": row["cy"],
+             "marker_letter": row["letter"], "marker_rot": row["rot"],
+             "marker_x_scr": img_x + row["x"], "marker_y_scr": img_y + row["y"],
+             "marker_cx_scr": img_x + row["cx"], "marker_cy_scr": img_y + row["cy"]}
+    log.append(entry)
     state["i"] += 1
     save_log(log, state)
-    root.after(IMG_MS, lambda: show_fixation(canvas, lambda: show_image(canvas, order, state, log)))
+    root.after(IMG_MS, lambda: ask_marker(canvas, state, log, entry))
+
+def ask_marker(canvas, state, log, entry):
+    """Ask which marker the participant saw; answer via keys or click."""
+    canvas.delete("all")
+    canvas.configure(cursor="")
+    show_text(canvas, ["Which marker did you see?"], size=24, spacing=0)
+    t0 = time.perf_counter()
+
+    buttons = {}
+    for label, fx, sym in (("T", 0.35, "←"), ("Did not find", 0.5, "↑"), ("L", 0.65, "→")):
+        cx = SCREEN_WIDTH * fx
+        cy = SCREEN_HEIGHT * 0.68
+        bw, bh = 180, 110
+        rect = canvas.create_rectangle(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2,
+                                       fill="#a0a0a0", outline="#d0d0d0", width=2)
+        lab = canvas.create_text(cx, cy - bh / 2 + 22, text=label,
+                                 fill="white", font=("Helvetica", 16))
+        arw = canvas.create_text(cx, cy + 22, text=sym, fill="white", font=("Helvetica", 28))
+        buttons[label] = (rect, lab, arw)
+
+    def flash(label):
+        canvas.itemconfigure(buttons[label][0], fill="#ffffff")
+
+    def record(choice):
+        for key in ("<KeyPress-Left>", "<KeyPress-Up>", "<KeyPress-Right>"):
+            root.unbind(key)
+        entry["response"] = choice
+        entry["correct"] = choice == entry["marker_letter"]
+        entry["rt_ms"] = (time.perf_counter() - t0) * 1000
+        save_log(log, state)
+        show_fixation(canvas, lambda: show_image(canvas, state["order"], state, log))
+
+    bindings = {"<KeyPress-Left>": "T", "<KeyPress-Up>": "Did not find", "<KeyPress-Right>": "L"}
+    for key, choice in bindings.items():
+        root.bind(key, lambda e, c=choice: (flash(c), record(c)))
 
 def show_done(canvas):
     """Thank-you screen, then close."""
