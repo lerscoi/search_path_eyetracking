@@ -23,7 +23,7 @@ FIX_MS = 3000             # fixation duration
 SCALE = 1.5
 BG_COLOR = "#808080"
 FIX_COLOR = "#4d4d4d"
-OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}_{condition}.csv"
+OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}.csv"
 STIM_FOLDERS = {"color": "color", "gray": "gray"}
 TARGETS_FILE = "targets.csv"
 TARGETS = pd.read_csv(TARGETS_FILE).set_index("Theme")
@@ -62,20 +62,31 @@ def show_instructions(canvas, participant):
     ], size=20)
     root.bind("<space>", lambda e: run_trials(canvas, participant))
 
-def make_order(condition):
-    """All images of one condition, shuffled: a participant sees only that version."""
-    paths = sorted(Path(STIM_FOLDERS[condition]).glob("*.png"))
-    order = [(path, condition) for path in paths]
+def has_category_run(seq):
+    """True if two consecutive trials share the same category prefix."""
+    cats = [p.stem.rsplit(" ", 1)[0] for p, _ in seq]
+    return any(a == b for a, b in zip(cats, cats[1:]))
+
+def make_order():
+    """Each image once, shuffled, randomly assigned to color or grayscale,
+    with no two consecutive images from the same category."""
+    themes = sorted({p.stem for p in Path("color").glob("*.png")})
+    random.shuffle(themes)
+    n_color = len(themes) // 2
+    order = []
+    for k, theme in enumerate(themes):
+        condition = "color" if k < n_color else "gray"
+        order.append((Path(STIM_FOLDERS[condition]) / f"{theme}.png", condition))
     random.shuffle(order)
+    while has_category_run(order):
+        random.shuffle(order)
     return order
 
 def run_trials(canvas, participant):
     """Alternate fixation and image screens until all images are shown."""
-    condition = random.choice(("color", "gray"))
-    order = make_order(condition)
-    state = {"i": 0, "participant": participant, "condition": condition,
-             "out_file": OUTPUT_FILE_TEMPLATE.format(participant=participant,
-                                                     condition=condition)}
+    order = make_order()
+    state = {"i": 0, "participant": participant,
+             "out_file": OUTPUT_FILE_TEMPLATE.format(participant=participant)}
     log = []
     state["order"] = order
     show_fixation(canvas, lambda: show_image(canvas, order, state, log))
