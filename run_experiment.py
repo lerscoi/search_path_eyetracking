@@ -3,10 +3,12 @@ Experiment script for eye tracking experiment.
 
 Presents images one by one (5 s) with fixation crosses in between
 (3 s, left or right). Participant ID first, then instructions.
-Logs trial order and image type (color or grayscale) and saves the
-recorded gaze samples together with the trial they belong to.
+Logs trial order, image type, on-screen image position, and the
+on-screen pixel position of the hidden marker (from targets.csv).
+Also saves the recorded gaze samples together with the trial they
+belong to.
 """
-import random
+import random, time
 import tkinter as tk
 from pathlib import Path
 import pandas as pd
@@ -23,11 +25,12 @@ IMG_MS = 5000             # image duration
 FIX_MS = 3000             # fixation duration
 BG_COLOR = "#808080"
 FIX_COLOR = "#4d4d4d"
-CENTER_MARGIN = 40
 
-OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}_{condition}.csv"
+OUTPUT_FILE_TEMPLATE = "experiment_log_{participant}.csv"
 GAZE_FILE_TEMPLATE = "gaze_data_{participant}.csv"
-STIM_FOLDERS = {"color": "color", "gray": "grayscale"}
+STIM_FOLDERS = {"color": "color", "gray": "gray"}
+TARGETS_FILE = "targets.csv"
+TARGETS = pd.read_csv(TARGETS_FILE).set_index("Theme")
 
 OUTPUT_DIR = Path("results")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -72,11 +75,24 @@ def show_instructions(canvas, participant):
     ], size=20)
     root.bind("<space>", lambda e: run_trials(canvas, participant))
 
-def make_order(condition):
-    """All images of one condition, shuffled: a participant sees only that version."""
-    paths = sorted(Path(STIM_FOLDERS[condition]).glob("*.png"))
-    order = [(path, condition) for path in paths]
+def has_category_run(seq):
+    """True if two consecutive trials share the same category prefix."""
+    cats = [p.stem.rsplit(" ", 1)[0] for p, _ in seq]
+    return any(a == b for a, b in zip(cats, cats[1:]))
+
+def make_order():
+    """Each image once, shuffled, randomly assigned to color or grayscale,
+    with no two consecutive images from the same category."""
+    themes = sorted({p.stem for p in Path("color").glob("*.png")})
+    random.shuffle(themes)
+    n_color = len(themes) // 2
+    order = []
+    for k, theme in enumerate(themes):
+        condition = "color" if k < n_color else "gray"
+        order.append((Path(STIM_FOLDERS[condition]) / f"{theme}.png", condition))
     random.shuffle(order)
+    while has_category_run(order):
+        random.shuffle(order)
     return order
 
 def run_trials(canvas, participant):
@@ -84,16 +100,15 @@ def run_trials(canvas, participant):
     global all_samples, session
 
     root.unbind("<space>")
-    condition = random.choice(("color", "gray"))
 
     all_samples = []
     session = {
         "i": 0,
         "participant": participant,
-        "condition": condition,
-        "order": make_order(condition),
+        "order": make_order(),
         "log": [],
         "current_image": None,
+        "current_condition": None,
         "finished": False,
     }
     show_fixation(canvas, lambda: show_image(canvas, session))
@@ -108,40 +123,58 @@ def show_fixation(canvas, next_fn):
     canvas.create_line(cx, cy - 20, cx, cy + 20, fill=FIX_COLOR, width=3)
     root.after(FIX_MS, next_fn)
 
+def save_log(state):
+    """Rewrite the trial log to CSV after every trial."""
+    output_file = OUTPUT_DIR / OUTPUT_FILE_TEMPLATE.format(participant=state["participant"])
+
+    pd.DataFrame(state["log"]).to_csv(output_file, index=False)
+
+    print(f"Trial log saved to: {output_file}")
+
 def show_image(canvas, state):
-    """Show one centered image for IMG_MS."""
+    """Show one centered image for IMG_MS, then ask which marker was seen."""
     global photo
     canvas.delete("all")
     if state["i"] >= len(state["order"]):
         finish_session(state)
         show_done(canvas)
         return
-    path, _ = state["order"][state["i"]]
-    image_name = path.stem
+    path, condition = state["order"][state["i"]]
+    theme = path.stem
     photo = ImageTk.PhotoImage(Image.open(path).convert("RGB"))
     item = canvas.create_image(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, anchor="center", image=photo)
     x, y = canvas.coords(item)
     w, h = photo.width(), photo.height()
-    state["log"].append({"order": state["i"] + 1, "theme": image_name,
-                         "condition": state["condition"],
-                         "img_x_px": x - w / 2, "img_y_px": y - h / 2,
-                         "disp_w": w, "disp_h": h})
+    img_x, img_y = x - w / 2, y - h / 2
+    row = TARGETS.loc[theme]
+    entry = {"order": state["i"] + 1, "theme": theme, "version": condition,
+             "img_x_px": img_x, "img_y_px": img_y,
+             "disp_w": w, "disp_h": h,
+             "marker_x_img": row["x"], "marker_y_img": row["y"],
+             "marker_cx_img": row["cx"], "marker_cy_img": row["cy"],
+             "marker_letter": row["letter"], "marker_rot": row["rot"],
+             "marker_x_scr": img_x + row["x"], "marker_y_scr": img_y + row["y"],
+             "marker_cx_scr": img_x + row["cx"], "marker_cy_scr": img_y + row["cy"]}
+    state["log"].append(entry)
+    state["i"] += 1
+    save_log(state)
 
     # Start gaze recording when image appears
-    state["current_image"] = image_name
+    state["current_image"] = theme
+    state["current_condition"] = condition
     tracker.clear()
     tracker.start_recording()
 
-    state["i"] += 1
-    root.after(IMG_MS, lambda: finish_image(canvas, state))
+    root.after(IMG_MS, lambda: finish_image(canvas, state, entry))
 
-def finish_image(canvas, state):
-    """Stop recording and collect gaze samples after image disappears."""
+def finish_image(canvas, state, entry):
+    """Stop recording, collect gaze samples, then ask which marker was seen."""
     tracker.stop_recording()
     collect_samples(state)
     state["current_image"] = None
+    state["current_condition"] = None
 
-    show_fixation(canvas, lambda: show_image(canvas, state))
+    ask_marker(canvas, state, entry)
 
 def collect_samples(state):
     """Add the samples of the last image to the session, labelled with the trial."""
@@ -151,7 +184,7 @@ def collect_samples(state):
     samples["image"] = state["current_image"]
     samples["order"] = state["i"]           # state["i"] was incremented when the image appeared
     samples["participant"] = state["participant"]
-    samples["condition"] = state["condition"]
+    samples["condition"] = state["current_condition"]
     all_samples.append(samples)
 
 def save_gaze_data(state):
@@ -168,14 +201,6 @@ def save_gaze_data(state):
 
     print(f"Gaze data saved to: {output_file} ({len(df)} samples)")
 
-def save_log(state):
-    """Write the trial log to a CSV named by participant and condition."""
-    output_file = OUTPUT_DIR / OUTPUT_FILE_TEMPLATE.format(participant=state["participant"], condition=state["condition"])
-
-    pd.DataFrame(state["log"]).to_csv(output_file, index=False)
-
-    print(f"Trial log saved to: {output_file}")
-
 def finish_session(state):
     """Save the trial log and the gaze data once per session."""
     if state["finished"]:
@@ -183,6 +208,41 @@ def finish_session(state):
     state["finished"] = True
     save_log(state)
     save_gaze_data(state)
+
+def ask_marker(canvas, state, entry):
+    """Ask which marker the participant saw; answer via keys or click."""
+    canvas.delete("all")
+    canvas.configure(cursor="")
+    show_text(canvas, ["Which marker did you see?"], size=24, spacing=0)
+    t0 = time.perf_counter()
+
+    buttons = {}
+    for label, fx, sym in (("T", 0.35, "←"), ("Did not find", 0.5, "↑"), ("L", 0.65, "→")):
+        cx = SCREEN_WIDTH * fx
+        cy = SCREEN_HEIGHT * 0.68
+        bw, bh = 180, 110
+        rect = canvas.create_rectangle(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2,
+                                       fill="#a0a0a0", outline="#d0d0d0", width=2)
+        lab = canvas.create_text(cx, cy - bh / 2 + 22, text=label,
+                                 fill="white", font=("Helvetica", 16))
+        arw = canvas.create_text(cx, cy + 22, text=sym, fill="white", font=("Helvetica", 28))
+        buttons[label] = (rect, lab, arw)
+
+    def flash(label):
+        canvas.itemconfigure(buttons[label][0], fill="#ffffff")
+
+    def record(choice):
+        for key in ("<KeyPress-Left>", "<KeyPress-Up>", "<KeyPress-Right>"):
+            root.unbind(key)
+        entry["response"] = choice
+        entry["correct"] = choice == entry["marker_letter"]
+        entry["rt_ms"] = (time.perf_counter() - t0) * 1000
+        save_log(state)
+        show_fixation(canvas, lambda: show_image(canvas, state))
+
+    bindings = {"<KeyPress-Left>": "T", "<KeyPress-Up>": "Did not find", "<KeyPress-Right>": "L"}
+    for key, choice in bindings.items():
+        root.bind(key, lambda e, c=choice: (flash(c), record(c)))
 
 def quit_experiment(event=None):
     """Escape: keep what was recorded so far, then close."""

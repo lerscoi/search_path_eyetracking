@@ -6,11 +6,12 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-W, H, BAR, STEM = 15, 20, 2, 3
+W, H, BAR, STEM = 20, 25, 2, 3
 S = max(W, H)
 STEP = 10                      # grid step for candidate windows
 EXCLUDE_R = 0.5                # fraction of min(image dims): no marker near center
-MARKER_DARKEN = 60             # how much darker than its background the marker is
+MARKER_DARKEN = 90             # how much darker than its background the marker is
+MARGIN = 40                    # how far from the edge of the image the marker can be placed
 
 CANDIDATES_DIR = "candidates"
 STIM_DIRS = {"color": "stimuli/color", "gray": "stimuli/gray"}
@@ -66,12 +67,14 @@ def entropy_windows(gray):
     return hs, ws, ent
 
 def pick_position(gray):
-    """Pick a high-entropy window position, excluding the image center."""
+    """Pick a high-entropy window position, excluding the image center and edges."""
     h, w = gray.shape
     r_min = EXCLUDE_R * min(h, w)
     hs, ws, ent = entropy_windows(gray)
     centers_x, centers_y = ws + S / 2, hs + S / 2
     ok = np.hypot(centers_x[None, :] - w / 2, centers_y[:, None] - h / 2) > r_min
+    ok &= (centers_x[None, :] >= MARGIN) & (centers_x[None, :] <= w - MARGIN) \
+        & (centers_y[:, None] >= MARGIN) & (centers_y[:, None] <= h - MARGIN)
     weights = np.where(ok.ravel(), np.log1p(ent.ravel()), 0)
     idx = rng.choice(weights.size, p=weights / weights.sum())
     j, i = divmod(idx, len(ws))
@@ -93,7 +96,8 @@ def hide_marker(name, letter, k_rot):
         Path(FINAL_DIRS[d]).mkdir(parents=True, exist_ok=True)
         Image.fromarray(img).save(f"{FINAL_DIRS[d]}/{name}.png")
     return {"Theme": name, "letter": letter, "rot": k_rot, "x": x, "y": y,
-            "img_w": w, "img_h": h, "w": S, "h": S}
+            "cx": x + S // 2, "cy": y + S // 2,
+            "img_w": w, "img_h": h}
 
 def main():
     names = select_candidates()
