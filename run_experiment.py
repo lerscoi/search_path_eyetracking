@@ -6,7 +6,7 @@ Presents images one by one (5 s) with fixation crosses in between
 Logs trial order, image type, on-screen image position, and the
 on-screen pixel position of the hidden marker (from targets.csv).
 """
-import random, time
+import random, time, datetime
 import tkinter as tk
 from pathlib import Path
 import pandas as pd
@@ -116,11 +116,13 @@ def show_image(canvas, order, state, log):
     theme = path.stem
     photo = ImageTk.PhotoImage(Image.open(path).convert("RGB"))
     item = canvas.create_image(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, anchor="center", image=photo)
+    canvas.update() 
     x, y = canvas.coords(item)
     w, h = photo.width(), photo.height()
     img_x, img_y = x - w / 2, y - h / 2
     row = TARGETS.loc[theme]
     entry = {"order": state["i"] + 1, "theme": theme, "version": condition,
+             "image_on": datetime.datetime.now().isoformat(timespec="milliseconds"),
              "img_x_px": img_x, "img_y_px": img_y,
              "disp_w": w, "disp_h": h,
              "marker_x_img": row["x"], "marker_y_img": row["y"],
@@ -136,6 +138,8 @@ def show_image(canvas, order, state, log):
 def ask_marker(canvas, state, log, entry):
     """Ask which marker the participant saw; answer via keys or click."""
     canvas.delete("all")
+    canvas.update()
+    entry["image_off"] = datetime.datetime.now().isoformat(timespec="milliseconds")
     canvas.configure(cursor="")
     show_text(canvas, ["Which marker did you see?"], size=24, spacing=0)
     t0 = time.perf_counter()
