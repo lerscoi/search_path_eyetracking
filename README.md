@@ -31,3 +31,16 @@ python run_experiment.py
 - Each trial: fixation cross (3s, left or right), followed by an image (5s, centered). 
 - Escape allows participant to quit experiment at any time.
 - Output: `experiment_log_<participant>_<condition>.csv` with trial order, image name, and on-screen position.
+
+## Reviewing and correcting gaze positions
+
+Run the tool from the project folder with Python.
+
+```bash
+python correct_gaze.py
+```
+
+1. Select **Open gaze CSV** and choose a participant's `gaze_data_*.csv`. Keep the matching experiment log beside it.
+2. Move the **X offset** and **Y offset** sliders to shift the points. Positive values move them right and down. Click either slider or reach it with **Tab**, then use **Left** to subtract one pixel or **Right** to add one pixel.
+3. Use **Previous**, **Next**, or the image menu to review that same offset across all images for the participant. Turn off **Show target AOI** to hide the target circle. Toggle **Show original positions** to compare, or use **Reset offsets** to start over.
+4. Choose **Save corrected CSV**. For example, `gaze_data_1.csv` is saved as `fixed_gaze_data_1.csv` beside the original. The preview shows valid samples within the image and its 120-pixel margin. The export keeps every row and applies the offset to its coordinates, including points outside the preview.
